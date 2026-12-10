@@ -231,3 +231,90 @@ jobs:
           notification_title: "Docverse upload for `${{ matrix.rsp }}` in {repo} failed"
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_ALERT_WEBHOOK }}
+
+  # TEMPORARY, DM-57432 QA. Do not merge.
+  #
+  # Uploads all eight environment builds at once to the roundtable-dev
+  # Docverse server, to check lsst-sqre/docverse#908: builds of one git ref
+  # under different alternate names must not supersede each other. It
+  # mirrors the upload-all job, but runs on this pull request's branch and
+  # targets the `rsp` project of the dev organization. The production
+  # Docverse (roundtable.lsst.cloud) is not touched by this job.
+  #
+  # Every upload sends `git-ref: main`, so the dev project sees the same
+  # shape as a production run: one build of `main` with no alternate name
+  # and seven builds of `main` that each carry an environment as their
+  # alternate name. Re-run the job, or dispatch the workflow on this
+  # branch, to repeat the test.
+  upload-all-dev:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    needs: [build]
+    if: ${{ (github.event_name == 'pull_request' && github.head_ref == 'tickets/DM-57432-dev-parallel-upload') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/tickets/DM-57432-dev-parallel-upload') }}
+
+    strategy:
+      # No max-parallel: the point is that the eight uploads overlap.
+      fail-fast: false
+      matrix:
+        rsp:
+          - "base"
+          - "idfdev"
+          - "idfint"
+          - "idfprod"
+          - "summit"
+          - "tucson-teststand"
+          - "usdfdev"
+          - "usdfprod"
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.rsp }}
+          path: _build/html/${{ matrix.rsp }}
+
+      - name: Upload primary to roundtable-dev
+        id: primary
+        if: ${{ matrix.rsp == 'idfprod' }}
+        uses: lsst-sqre/docverse-upload@v2
+        with:
+          base-url: "https://roundtable-dev.lsst.cloud/docverse/api"
+          org: "jsc-test-20260807"
+          project: "rsp"
+          dir: "_build/html/${{ matrix.rsp }}"
+          git-ref: "main"
+
+      - name: Upload non-primary to roundtable-dev
+        id: alternate
+        if: ${{ matrix.rsp != 'idfprod' }}
+        uses: lsst-sqre/docverse-upload@v2
+        with:
+          base-url: "https://roundtable-dev.lsst.cloud/docverse/api"
+          org: "jsc-test-20260807"
+          project: "rsp"
+          dir: "_build/html/${{ matrix.rsp }}"
+          git-ref: "main"
+          alternate-name: ${{ matrix.rsp }}
+
+      # The action reports success for a superseded build, so write down
+      # what each upload actually produced. A build that was superseded
+      # updates no edition, which shows up here as an empty editions list.
+      - name: Record the outcome
+        if: always()
+        env:
+          BUILD_ID: ${{ steps.primary.outputs.build-id || steps.alternate.outputs.build-id }}
+          JOB_STATUS: ${{ steps.primary.outputs.job-status || steps.alternate.outputs.job-status }}
+          PUBLISH_STATUS: ${{ steps.primary.outputs.publish-status || steps.alternate.outputs.publish-status }}
+          PUBLISHED_URL: ${{ steps.primary.outputs.published-url || steps.alternate.outputs.published-url }}
+          EDITIONS_JSON: ${{ steps.primary.outputs.editions-json || steps.alternate.outputs.editions-json }}
+        run: |
+          {
+            echo "### ${{ matrix.rsp }}"
+            echo ""
+            echo "- Build: \`${BUILD_ID}\`"
+            echo "- Job status: \`${JOB_STATUS}\`"
+            echo "- Publish status: \`${PUBLISH_STATUS}\`"
+            echo "- Published URL: ${PUBLISHED_URL}"
+            echo "- Editions updated: \`${EDITIONS_JSON}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
