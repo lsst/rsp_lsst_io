@@ -214,8 +214,10 @@ jobs:
           project: "rsp"
           dir: "_build/html/${{ matrix.rsp }}"
 
-      # Every other environment overrides the git ref with the environment
-      # name, which is what its edition (/v/<environment>/) tracks.
+      # Every other environment uploads the same ref under an alternate
+      # name, the environment's. Docverse routes such a build only to the
+      # edition scoped to that name (/v/<environment>/), never to the
+      # default edition.
       - name: Upload non-primary
         if: ${{ matrix.rsp != 'idfprod' }}
         uses: lsst-sqre/docverse-upload@v2
@@ -223,7 +225,7 @@ jobs:
           org: rubin
           project: "rsp"
           dir: "_build/html/${{ matrix.rsp }}"
-          git-ref: ${{ matrix.rsp }}
+          alternate-name: ${{ matrix.rsp }}
 
       - name: Report status
         if: always()
