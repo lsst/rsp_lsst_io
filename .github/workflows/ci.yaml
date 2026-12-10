@@ -30,7 +30,8 @@ env:
     # guard is satisfied.
     - cron: "15 23 * * 4"
   # On-demand rebuild. When dispatched on the main ref this runs the full
-  # build + serialized LTD upload path (see the upload-all job's condition);
+  # build + serialized Docverse upload path (see the upload-all job's
+  # condition);
   # dispatched on any other ref it builds but does not publish.
   workflow_dispatch: {}
 
@@ -142,6 +143,10 @@ jobs:
   # For ticket branch previews of the primary environment's docs
   upload-for-branch:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
     needs: [build]
     if: ${{ (github.event_name == 'pull_request') && (github.event_name == 'pull_request') && ((startsWith(github.head_ref, 'tickets/')) || (startsWith(github.head_ref, 't/')) || (startsWith(github.head_ref, 'u/'))) }}
     steps:
@@ -150,18 +155,14 @@ jobs:
           name: idfprod
           path: _build/html/idfprod
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Upload to Docverse
+        uses: lsst-sqre/docverse-upload@v2
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Upload to LSST the Docs
-        uses: lsst-sqre/ltd-upload@v1
-        with:
+          org: rubin
           project: "rsp"
           dir: "_build/html/idfprod"
-          username: ${{ secrets.LTD_USERNAME }}
-          password: ${{ secrets.LTD_PASSWORD }}
+          github-token: ${{ github.token }}
+          comment-on-pr: "true"
 
   # For merges to main — and scheduled or manually dispatched rebuilds on the
   # main ref — run an upload for all environments. The refs/heads/main guard
@@ -170,11 +171,14 @@ jobs:
   # publish from a ticket branch.
   upload-all:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     needs: [build]
     if: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main') }}
 
     strategy:
-      # Serialize LTD uploads: only one environment uploads to LSST the Docs
+      # Serialize Docverse uploads: only one environment uploads to Docverse
       # at a time. The builds themselves run in parallel in the `build` job;
       # here we consume those artifacts one at a time so concurrent uploads
       # can never race against each other. `max-parallel: 1` queues the matrix
@@ -200,30 +204,26 @@ jobs:
           name: ${{ matrix.rsp }}
           path: _build/html/${{ matrix.rsp }}
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
+      # The primary environment uploads under the pushed ref (main), which
+      # the default edition tracks.
       - name: Upload primary
         if: ${{ matrix.rsp == 'idfprod' }}
-        uses: lsst-sqre/ltd-upload@v1
+        uses: lsst-sqre/docverse-upload@v2
         with:
+          org: rubin
           project: "rsp"
           dir: "_build/html/${{ matrix.rsp }}"
-          username: ${{ secrets.LTD_USERNAME }}
-          password: ${{ secrets.LTD_PASSWORD }}
 
-      # Don't use the ltd-upload action because we ned to override the "git-ref"
-      # as the environment name.
+      # Every other environment overrides the git ref with the environment
+      # name, which is what its edition (/v/<environment>/) tracks.
       - name: Upload non-primary
         if: ${{ matrix.rsp != 'idfprod' }}
-        env:
-          LTD_PASSWORD: ${{ secrets.LTD_PASSWORD }}
-          LTD_USERNAME: ${{ secrets.LTD_USERNAME }}
-        run: |
-          pip install ltd-conveyor
-          ltd upload --dir _build/html/${{ matrix.rsp }} --product rsp --git-ref ${{ matrix.rsp }}
+        uses: lsst-sqre/docverse-upload@v2
+        with:
+          org: rubin
+          project: "rsp"
+          dir: "_build/html/${{ matrix.rsp }}"
+          git-ref: ${{ matrix.rsp }}
 
       - name: Report status
         if: always()
@@ -231,6 +231,6 @@ jobs:
         with:
           status: ${{ job.status }}
           notify_when: "failure"
-          notification_title: "LTD upload for `${{ matrix.rsp }}` in {repo} failed"
+          notification_title: "Docverse upload for `${{ matrix.rsp }}` in {repo} failed"
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_ALERT_WEBHOOK }}
