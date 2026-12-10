@@ -30,8 +30,7 @@ env:
     # guard is satisfied.
     - cron: "15 23 * * 4"
   # On-demand rebuild. When dispatched on the main ref this runs the full
-  # build + serialized Docverse upload path (see the upload-all job's
-  # condition);
+  # build + Docverse upload path (see the upload-all job's condition);
   # dispatched on any other ref it builds but does not publish.
   workflow_dispatch: {}
 
@@ -178,15 +177,11 @@ jobs:
     if: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main') }}
 
     strategy:
-      # Serialize Docverse uploads: only one environment uploads to Docverse
-      # at a time. The builds themselves run in parallel in the `build` job;
-      # here we consume those artifacts one at a time so concurrent uploads
-      # can never race against each other. `max-parallel: 1` queues the matrix
-      # jobs sequentially within this workflow run without skipping or
-      # cancelling any of them. `fail-fast: false` ensures a failed upload for
-      # one environment does not cancel the pending uploads for the others.
+      # The environments upload in parallel: each build lands in its own
+      # Docverse edition, so the uploads cannot race against each other.
+      # `fail-fast: false` ensures a failed upload for one environment does
+      # not cancel the uploads for the others.
       fail-fast: false
-      max-parallel: 1
       matrix:
         rsp:
           - "base"
