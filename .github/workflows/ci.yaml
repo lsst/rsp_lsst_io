@@ -177,11 +177,18 @@ jobs:
     if: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main') }}
 
     strategy:
-      # The environments upload in parallel: each build lands in its own
-      # Docverse edition, so the uploads cannot race against each other.
+      # Serialize the uploads: only one environment uploads to Docverse at a
+      # time. Docverse decides whether a queued build is stale by looking at
+      # the newest build for the same project and git ref, without regard to
+      # the alternate name, and every environment here uploads the `main`
+      # ref. Builds that overlap therefore supersede each other and only the
+      # newest is published. `max-parallel: 1` queues the matrix jobs one
+      # after another (each waits for its build to be processed), and can be
+      # dropped once Docverse scopes that check by alternate name.
       # `fail-fast: false` ensures a failed upload for one environment does
       # not cancel the uploads for the others.
       fail-fast: false
+      max-parallel: 1
       matrix:
         rsp:
           - "base"
